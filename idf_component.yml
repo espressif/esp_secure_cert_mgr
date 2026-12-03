@@ -1,4 +1,4 @@
-version: "2.9.3"
+version: "2.9.4"
 description: "ESP Secure Cert Manager"
 url: https://github.com/espressif/esp_secure_cert_mgr
 dependencies:
