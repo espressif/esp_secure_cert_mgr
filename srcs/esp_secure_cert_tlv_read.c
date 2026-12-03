@@ -196,40 +196,6 @@ static size_t esp_secure_cert_get_tlv_total_length(esp_secure_cert_tlv_header_t 
 }
 
 /*
- * Check that the complete TLV (header + data + padding + footer) pointed by
- * tlv_header lies inside the mapped esp_secure_cert partition.
- *
- * @note
- *      The TLV length is read from flash and must not be trusted before this
- *      check. A corrupted length would otherwise make the CRC calculation and
- *      the footer read go past the end of the partition.
- *
- * @return
- *      True    TLV lies completely inside the partition
- *      False   TLV (or its header) exceeds the partition bounds
- */
-static bool esp_secure_cert_tlv_fits_in_partition(esp_secure_cert_tlv_header_t *tlv_header)
-{
-    const uint8_t *esp_secure_cert_addr = esp_secure_cert_partition_ctx.esp_secure_cert_mapped_addr;
-    if (tlv_header == NULL || esp_secure_cert_addr == NULL || esp_secure_cert_partition_ctx.partition == NULL) {
-        return false;
-    }
-
-    const size_t partition_size = esp_secure_cert_partition_ctx.partition->size;
-    if ((uintptr_t)tlv_header < (uintptr_t)esp_secure_cert_addr ||
-        partition_size < sizeof(esp_secure_cert_tlv_header_t)) {
-        return false;
-    }
-
-    const size_t tlv_offset = (uintptr_t)tlv_header - (uintptr_t)esp_secure_cert_addr;
-    if (tlv_offset > partition_size - sizeof(esp_secure_cert_tlv_header_t)) {
-        return false;
-    }
-    /* The header is inside the partition, so the length field can be read now */
-    return esp_secure_cert_get_tlv_total_length(tlv_header) <= partition_size - tlv_offset;
-}
-
-/*
  * Verify the TLV integrity
  *
  * @input
@@ -246,7 +212,39 @@ static bool esp_secure_cert_tlv_fits_in_partition(esp_secure_cert_tlv_header_t *
 static bool esp_secure_cert_verify_tlv_integrity(esp_secure_cert_tlv_header_t *tlv_header)
 {
     ESP_LOGD(TAG, "Verifying the TLV integrity");
-    if (!esp_secure_cert_tlv_fits_in_partition(tlv_header)) {
+
+    /* The TLV length is read from flash and must not be trusted before the
+     * complete record (header + data + padding + footer) is known to lie
+     * inside the mapped partition. A corrupted length would otherwise make
+     * the CRC calculation and the footer read go past the end of the mapping.
+     */
+    const uint8_t *esp_secure_cert_addr = esp_secure_cert_partition_ctx.esp_secure_cert_mapped_addr;
+    const esp_partition_t *partition = esp_secure_cert_partition_ctx.partition;
+    if (tlv_header == NULL || esp_secure_cert_addr == NULL || partition == NULL) {
+        return false;
+    }
+    const size_t partition_size = partition->size;
+    const uint8_t *tlv_start = (const uint8_t *)tlv_header;
+    /* Reject a record below the mapped base before the offset is computed,
+     * so the result of the subtraction below is always a real offset and
+     * never a wrapped value.
+     */
+    if (tlv_start < esp_secure_cert_addr) {
+        ESP_LOGD(TAG, "TLV exceeds the esp_secure_cert partition bounds");
+        return false;
+    }
+    const size_t tlv_offset = (size_t)(tlv_start - esp_secure_cert_addr);
+    /* tlv_offset > partition_size is tested first, so the subtraction that
+     * follows it cannot underflow. partition_size - tlv_offset is the space
+     * left to the end of the partition, and it must hold a whole header.
+     */
+    if (tlv_offset > partition_size ||
+        partition_size - tlv_offset < sizeof(esp_secure_cert_tlv_header_t)) {
+        ESP_LOGD(TAG, "TLV exceeds the esp_secure_cert partition bounds");
+        return false;
+    }
+    /* The header is inside the partition, so the length field can be read now */
+    if (esp_secure_cert_get_tlv_total_length(tlv_header) > partition_size - tlv_offset) {
         ESP_LOGD(TAG, "TLV exceeds the esp_secure_cert partition bounds");
         return false;
     }
@@ -293,20 +291,29 @@ esp_err_t esp_secure_cert_find_tlv(const void *esp_secure_cert_addr, esp_secure_
      * The base address passed in must correspond to the global partition
      * context populated by esp_secure_cert_map_partition.
      */
+    esp_err_t ctx_err = ESP_OK;
     if (esp_secure_cert_addr == NULL ||
         esp_secure_cert_partition_ctx.partition == NULL ||
         esp_secure_cert_addr != esp_secure_cert_partition_ctx.esp_secure_cert_mapped_addr) {
-        ESP_LOGE(TAG, "esp_secure_cert partition context is not initialised");
-        return ESP_ERR_INVALID_STATE;
+        ctx_err = ESP_ERR_INVALID_STATE;
+    } else if (esp_secure_cert_partition_ctx.partition->size <
+               sizeof(esp_secure_cert_tlv_header_t) + sizeof(esp_secure_cert_tlv_footer_t)) {
+        /* Each TLV needs at least the header plus footer; reject partitions
+         * too small to host even a single record.
+         */
+        ctx_err = ESP_ERR_INVALID_SIZE;
+    }
+    if (ctx_err != ESP_OK) {
+        /* Kept at debug level: the returned error code is what the callers
+         * report, and this path means the partition was never mapped or is
+         * too small to hold any record at all.
+         */
+        ESP_LOGD(TAG, "Bad esp_secure_cert partition, returned %04X", ctx_err);
+        return ctx_err;
     }
     const size_t partition_size = esp_secure_cert_partition_ctx.partition->size;
-    /* Each TLV needs at least the header plus footer; reject partitions
-     * too small to host even a single record.
-     */
-    if (partition_size < sizeof(esp_secure_cert_tlv_header_t) + sizeof(esp_secure_cert_tlv_footer_t)) {
-        ESP_LOGE(TAG, "esp_secure_cert partition (%u bytes) is too small for a TLV record", (unsigned)partition_size);
-        return ESP_ERR_INVALID_SIZE;
-    }
+    /* Hoisted out of the walk: the highest offset a complete header can start at. */
+    const size_t max_header_offset = partition_size - sizeof(esp_secure_cert_tlv_header_t);
 
     if (subtype == ESP_SECURE_CERT_SUBTYPE_MAX) {
         read_latest_tlv = 1;
@@ -319,23 +326,43 @@ esp_err_t esp_secure_cert_find_tlv(const void *esp_secure_cert_addr, esp_secure_
          * entry without the TLV magic: there are no more TLV entries.
          * The offset is checked first so that the header is never read from
          * outside the partition.
+         *
+         * The TLV length read from flash is validated before it is used, both
+         * for the integrity check of a matching entry and for moving to the
+         * next entry. A corrupted length must not make the walk leave the
+         * partition. For a read lookup such a record is treated as the end of
+         * the list too, so that a device with one damaged record can still use
+         * the entries that were already found and verified before it. The
+         * ESP_SECURE_CERT_TLV_END lookup keeps the hard error, because its
+         * result is turned into a flash write offset and a position derived
+         * from a broken walk must never be written to.
          */
-        const bool end_of_tlv_list = (tlv_offset > partition_size - sizeof(esp_secure_cert_tlv_header_t)) ||
-                                     (tlv_header->magic != ESP_SECURE_CERT_TLV_MAGIC);
-        if (end_of_tlv_list) {
-            if (read_latest_tlv) {
-                if (latest_tlv_header != NULL) {
-                    // Verifying the latest TLV here because we only need to verify the last TLV entry of given subtype
-                    // instead of all available entries of the given subtype
-                    ESP_LOGD(TAG, "Verify integrity of latest tlv obtained of subtype = %d", latest_subtype);
-                    if (esp_secure_cert_verify_tlv_integrity(latest_tlv_header)) {
-                        ESP_LOGD(TAG, "tlv structure of type %d and subtype %d found and verified", type, latest_subtype);
-                        *tlv_address = (void *)latest_tlv_header;
-                        return ESP_OK;
-                    } else {
-                        return ESP_FAIL;
-                    }
+        size_t tlv_total_length = 0;
+        bool end_of_tlv_list = (tlv_offset > max_header_offset) ||
+                               (tlv_header->magic != ESP_SECURE_CERT_TLV_MAGIC);
+        if (!end_of_tlv_list) {
+            tlv_total_length = esp_secure_cert_get_tlv_total_length(tlv_header);
+            if (tlv_total_length > partition_size - tlv_offset) {
+                ESP_LOGE(TAG, "Malformed TLV at offset %u, length %u",
+                         (unsigned)tlv_offset, (unsigned)tlv_total_length);
+                if (type == ESP_SECURE_CERT_TLV_END) {
+                    return ESP_ERR_INVALID_STATE;
                 }
+                end_of_tlv_list = true;
+            }
+        }
+
+        if (end_of_tlv_list) {
+            if (read_latest_tlv && latest_tlv_header != NULL) {
+                // Verifying the latest TLV here because we only need to verify the last TLV entry of given subtype
+                // instead of all available entries of the given subtype
+                ESP_LOGD(TAG, "Verify integrity of latest tlv obtained of subtype = %d", latest_subtype);
+                if (esp_secure_cert_verify_tlv_integrity(latest_tlv_header)) {
+                    ESP_LOGD(TAG, "tlv structure of type %d and subtype %d found and verified", type, latest_subtype);
+                    *tlv_address = (void *)latest_tlv_header;
+                    return ESP_OK;
+                }
+                return ESP_FAIL;
             }
             if (type == ESP_SECURE_CERT_TLV_END) {
                 /* The invalid magic means last tlv read successfully was the last valid tlv structure present,
@@ -345,35 +372,6 @@ esp_err_t esp_secure_cert_find_tlv(const void *esp_secure_cert_addr, esp_secure_
                 return ESP_OK;
             }
             ESP_LOGD(TAG, "Unable to find tlv of type: %d, end of TLV entries at offset %u", type, (unsigned)tlv_offset);
-            return ESP_FAIL;
-        }
-
-        /* Validate the TLV length read from flash before using it, both for
-         * the integrity check of a matching entry and for moving to the next entry.
-         * A corrupted length must not make the walk leave the partition.
-         *
-         * For a read lookup a malformed record is treated as the end of the
-         * list, the same way a wrong magic value is, so that a device with one
-         * damaged record can still use the entries that were already found and
-         * verified before it. The ESP_SECURE_CERT_TLV_END lookup keeps the hard
-         * error, because its result is turned into a flash write offset and a
-         * position derived from a broken walk must never be written to.
-         */
-        const size_t tlv_total_length = esp_secure_cert_get_tlv_total_length(tlv_header);
-        if (tlv_total_length > partition_size - tlv_offset) {
-            if (type == ESP_SECURE_CERT_TLV_END) {
-                ESP_LOGE(TAG, "Malformed TLV at offset %u: total length %u exceeds partition size %u",
-                         (unsigned)tlv_offset, (unsigned)tlv_total_length, (unsigned)partition_size);
-                return ESP_ERR_INVALID_STATE;
-            }
-            ESP_LOGW(TAG, "Malformed TLV at offset %u, treating it as the end of the list",
-                     (unsigned)tlv_offset);
-            if (read_latest_tlv && latest_tlv_header != NULL &&
-                esp_secure_cert_verify_tlv_integrity(latest_tlv_header)) {
-                ESP_LOGD(TAG, "tlv structure of type %d and subtype %d found and verified", type, latest_subtype);
-                *tlv_address = (void *)latest_tlv_header;
-                return ESP_OK;
-            }
             return ESP_FAIL;
         }
 
@@ -473,8 +471,7 @@ esp_err_t esp_secure_cert_tlv_get_addr(esp_secure_cert_tlv_type_t type, esp_secu
          * uint32_t subtraction wrapping into a huge allocation request.
          */
         if (*len <= HMAC_ENCRYPTION_TAG_LEN) {
-            ESP_LOGE(TAG, "Encrypted TLV length %"PRIu32" is not larger than the GCM tag length %u",
-                     *len, (unsigned)HMAC_ENCRYPTION_TAG_LEN);
+            ESP_LOGE(TAG, "Encrypted TLV too short: %"PRIu32, *len);
             return ESP_ERR_INVALID_SIZE;
         }
         const uint32_t plaintext_len = *len - HMAC_ENCRYPTION_TAG_LEN;
@@ -841,20 +838,12 @@ esp_ds_data_ctx_t *esp_secure_cert_tlv_get_ds_ctx(void)
      * so a truncated entry cannot cause an out-of-bounds read, mirroring
      * the DS_CONTEXT length check below.
      */
-    if (esp_ds_data == NULL) {
-        ESP_LOGE(TAG, "ds_data TLV is empty");
-        goto exit;
-    }
-    if (len != sizeof(esp_ds_data_t)) {
-        ESP_LOGE(TAG, "Invalid ds_data length %"PRIu32", expected %u",
+    if (esp_ds_data == NULL || len != sizeof(esp_ds_data_t)) {
+        /* A valid partition generated for a target with a larger RSA key
+         * length lands here. It must be regenerated for this target.
+         */
+        ESP_LOGE(TAG, "Bad ds_data length %"PRIu32", expected %u, regenerate",
                  len, (unsigned)sizeof(esp_ds_data_t));
-#ifdef SOC_DS_SIGNATURE_MAX_BIT_LEN
-        if (len > sizeof(esp_ds_data_t)) {
-            ESP_LOGE(TAG, "The partition was generated for a target with a larger "
-                          "RSA key length. This target supports up to %d bits",
-                     SOC_DS_SIGNATURE_MAX_BIT_LEN);
-        }
-#endif
         goto exit;
     }
 
@@ -1025,7 +1014,7 @@ esp_err_t esp_secure_cert_verify_partition_integrity(void)
     void *tlv_end_address = NULL;
     err = esp_secure_cert_find_tlv(esp_secure_cert_addr, ESP_SECURE_CERT_TLV_END, 0, &tlv_end_address);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "The TLV list in the esp_secure_cert partition is malformed");
+        /* esp_secure_cert_find_tlv already reports the offset of the damage. */
         return ESP_ERR_INVALID_STATE;
     }
 

@@ -365,7 +365,7 @@ static esp_err_t esp_secure_cert_get_next_write_offset(size_t *offset)
      */
     esp_err_t err = esp_secure_cert_find_tlv(esp_secure_cert_addr, ESP_SECURE_CERT_TLV_END, 0, &tlv_address);
     if (err != ESP_OK) {
-        WRITE_LOGE(TAG, "Failed to find the end of the TLV list, returned %04X", err);
+        WRITE_LOGE(TAG, "No usable TLV list end, returned %04X", err);
         return ESP_ERR_SECURE_CERT_WRITE_OFFSET_INVALID;
     }
 
