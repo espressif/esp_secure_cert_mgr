@@ -125,7 +125,7 @@ variables:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption]
+        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 .build_v5.4:
   extends: .build_base
@@ -133,7 +133,7 @@ variables:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption]
+        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 .build_v5.5:
   extends: .build_base
@@ -143,7 +143,7 @@ variables:
       - IDF_TARGET: [esp32]
         CONFIG: [default, tlv, crypto, basics, write]
       - IDF_TARGET: [esp32c3]
-        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption]
+        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 .build_v6.0:
   extends: .build_base
@@ -151,7 +151,7 @@ variables:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption]
+        CONFIG: [default, tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 .build_master:
   extends: .build_base
@@ -159,7 +159,7 @@ variables:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, secure_verification_corrupt_partition, secure_verification_flash_encryption, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 # Build jobs for each IDF version
 build_v4.3:
@@ -391,13 +391,13 @@ qemu_test_v5.3:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
   needs:
     - job: build_v5.3
       parallel:
         matrix:
           - IDF_TARGET: esp32c3
-            CONFIG: [tlv, crypto, basics, write, secure_verification]
+            CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 qemu_test_v5.4:
   extends: .qemu_test_base
@@ -405,13 +405,13 @@ qemu_test_v5.4:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
   needs:
     - job: build_v5.4
       parallel:
         matrix:
           - IDF_TARGET: esp32c3
-            CONFIG: [tlv, crypto, basics, write, secure_verification]
+            CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 qemu_test_v5.5:
   extends: .qemu_test_base
@@ -419,7 +419,7 @@ qemu_test_v5.5:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
       - IDF_TARGET: [esp32]
         CONFIG: [tlv, crypto, basics, write]
   needs:
@@ -427,7 +427,7 @@ qemu_test_v5.5:
       parallel:
         matrix:
           - IDF_TARGET: esp32c3
-            CONFIG: [tlv, crypto, basics, write, secure_verification]
+            CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
           - IDF_TARGET: esp32
             CONFIG: [tlv, crypto, basics, write]
 
@@ -437,13 +437,13 @@ qemu_test_v6.0:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
   needs:
     - job: build_v6.0
       parallel:
         matrix:
           - IDF_TARGET: esp32c3
-            CONFIG: [tlv, crypto, basics, write, secure_verification]
+            CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 qemu_test_master:
   extends: .qemu_test_base
@@ -451,13 +451,13 @@ qemu_test_master:
   parallel:
     matrix:
       - IDF_TARGET: [esp32c3]
-        CONFIG: [tlv, crypto, basics, write, secure_verification]
+        CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
   needs:
     - job: build_master
       parallel:
         matrix:
           - IDF_TARGET: esp32c3
-            CONFIG: [tlv, crypto, basics, write, secure_verification]
+            CONFIG: [tlv, crypto, basics, write, secure_verification, tlv_malformed_oob, tlv_malformed_wrap, tlv_malformed_oob_legacy, tlv_malformed_wrap_legacy]
 
 # QEMU test for examples app sanity test
 qemu_test_examples_app_master:

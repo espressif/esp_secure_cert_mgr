@@ -1,5 +1,17 @@
 # This file contains the list of changes across different versions
 
+## 2.6.2
+- Corrected the supported RSA DS key sizes for ESP32-C5 to `[1024, 2048, 3072]`.
+  The ESP32-C5 DS peripheral supports a maximum of 3072 bits. The `DS_DATA` record
+  is sized from the largest entry in this table, not from the supplied key, so
+  every ESP32-C5 DS partition made with an earlier version of this tool is 1604
+  bytes where the firmware expects 1220, at any key size. Regenerate these
+  partitions with this version. The firmware now rejects a mis-sized record with
+  an explicit error.
+- Fixed `configure_esp_secure_cert.py` failing with `UnboundLocalError` when generating a
+  `cust_flash` (legacy) or `nvs` partition, because `bin_filename` was treated as a local
+  variable of `main()`.
+
 ## 2.6.1
 - Fixed invalid partitions caused by temporary file name collisions, where entries with inline data
   (`string`/`hex`/`base64`) could silently overwrite each other's staged content (GitHub issue #32).
